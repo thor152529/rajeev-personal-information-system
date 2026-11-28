@@ -1,16 +1,47 @@
 const { Client } = require('pg');
 
-module.exports = async function handler(req, res) {
-  if (!process.env.DATABASE_URL) {
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function createClient() {
+  if (typeof module.exports._clientFactory === 'function') {
+    return module.exports._clientFactory();
+  }
+  return new Client({
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false }
+  });
+}
+
+function normalizeFields(body = {}) {
+  return {
+    fullName: typeof body.fullName === 'string' ? body.fullName.trim() : '',
+    email: typeof body.email === 'string' ? body.email.trim().toLowerCase() : '',
+    phone: typeof body.phone === 'string' ? body.phone.trim() : '',
+    occupation: typeof body.occupation === 'string' ? body.occupation.trim() : ''
+  };
+}
+
+function validateProfileFields({ fullName, email, phone, occupation }) {
+  if (!fullName || !email || !phone || !occupation) {
+    return 'All fields (fullName, email, phone, occupation) are required.';
+  }
+  if (!EMAIL_RE.test(email)) {
+    return 'Invalid email address format.';
+  }
+  if (phone.length < 7 || phone.length > 15) {
+    return 'Phone number must be between 7 and 15 characters.';
+  }
+  return null;
+}
+
+async function handler(req, res) {
+  if (!process.env.DATABASE_URL && typeof module.exports._clientFactory !== 'function') {
     return res.status(500).json({
       error: 'DATABASE_URL environment variable is not configured.'
     });
   }
 
-  const client = new Client({
-    connectionString: process.env.DATABASE_URL,
-    ssl: { rejectUnauthorized: false }
-  });
+  const client = createClient();
 
   try {
     await client.connect();
@@ -23,12 +54,10 @@ module.exports = async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      const { fullName, email, phone, occupation } = req.body || {};
-
-      if (!fullName || !email || !phone || !occupation) {
-        return res.status(400).json({
-          error: 'All fields are required.'
-        });
+      const fields = normalizeFields(req.body || {});
+      const validationError = validateProfileFields(fields);
+      if (validationError) {
+        return res.status(400).json({ error: validationError });
       }
 
       const result = await client.query(
@@ -36,19 +65,22 @@ module.exports = async function handler(req, res) {
          (full_name, email, phone, occupation)
          VALUES ($1, $2, $3, $4)
          RETURNING *;`,
-        [fullName, email, phone, occupation]
+        [fields.fullName, fields.email, fields.phone, fields.occupation]
       );
 
       return res.status(201).json(result.rows[0]);
     }
 
     if (req.method === 'PUT') {
-      const { id, fullName, email, phone, occupation } = req.body || {};
-
-      if (!id || !fullName || !email || !phone || !occupation) {
-        return res.status(400).json({
-          error: 'ID and all profile fields are required.'
-        });
+      const rawId = req.body && req.body.id;
+      const id = Number(rawId);
+      const fields = normalizeFields(req.body || {});
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'Valid numeric profile ID is required.' });
+      }
+      const validationError = validateProfileFields(fields);
+      if (validationError) {
+        return res.status(400).json({ error: validationError });
       }
 
       const result = await client.query(
@@ -59,7 +91,7 @@ module.exports = async function handler(req, res) {
              occupation = $4
          WHERE id = $5
          RETURNING *;`,
-        [fullName, email, phone, occupation, id]
+        [fields.fullName, fields.email, fields.phone, fields.occupation, id]
       );
 
       if (result.rows.length === 0) {
@@ -72,11 +104,12 @@ module.exports = async function handler(req, res) {
     }
 
     if (req.method === 'DELETE') {
-      const { id } = req.query || {};
+      const rawId = req.query && req.query.id;
+      const id = Number(rawId);
 
-      if (!id) {
+      if (!Number.isInteger(id) || id <= 0) {
         return res.status(400).json({
-          error: 'Profile ID is required.'
+          error: 'Valid numeric profile ID is required.'
         });
       }
 
@@ -101,6 +134,11 @@ module.exports = async function handler(req, res) {
       error: 'Method not allowed.'
     });
   } catch (error) {
+    if (error && error.code === '23505') {
+      return res.status(409).json({
+        error: 'A profile with this email already exists.'
+      });
+    }
     console.error('Database error:', error);
 
     return res.status(500).json({
@@ -112,4 +150,7 @@ module.exports = async function handler(req, res) {
       await client.end();
     } catch (_) {}
   }
-};
+}
+
+module.exports = handler;
+module.exports._clientFactory = null;

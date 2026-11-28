@@ -9,6 +9,7 @@
 <body>
   <div class="container">
     <h1>Personal Information System</h1>
+    <div id="statusBanner" class="status" hidden></div>
     <form id="infoForm">
       <input type="hidden" id="recordId" value="" />
       <input type="text" id="fullName" placeholder="Full Name" required />
@@ -16,9 +17,13 @@
       <input type="tel" id="phone" placeholder="Phone Number" required />
       <input type="text" id="occupation" placeholder="Occupation" required />
       <button type="submit">Save to Database</button>
+      <button type="button" id="cancelEditBtn" class="secondary-btn" hidden>Cancel Edit</button>
     </form>
 
-    <h2>Database Records</h2>
+    <div class="records-header">
+      <h2>Database Records</h2>
+      <input type="search" id="searchInput" placeholder="Filter records..." />
+    </div>
     <table>
       <thead>
         <tr>
